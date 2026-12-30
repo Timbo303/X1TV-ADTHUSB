@@ -7,6 +7,8 @@ open in GTMedia Live TV when it is installed.
 
 Download: https://github.com/djrtechnologies/X1TV/releases/latest/download/X1TV.apk
 
+For more information about this project, visit https://djrtechnologies.net/app/x1tv
+
 Build (Android SDK 34, NDK, JDK; no Gradle):
   ./build-app.sh
   ./test-app.sh
