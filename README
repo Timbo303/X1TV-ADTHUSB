@@ -1,11 +1,11 @@
 X1 TV
 
-Over-the-air TV for Android TV boxes with a GTMedia HDTV Converter X1 tuner
-(ATSC 1.0 and ATSC 3.0). It tunes the X1 over USB and plays the broadcast with
-the device's own decoders. No codecs and no DRM are included: protected ATSC 3.0
-services open in GTMedia Live TV when it is installed.
+Over-the-air TV app for the GTMedia HDTV Converter X1 (ATSC 1.0 and ATSC 3.0).
+It uses the X1's built-in tuner and plays the broadcast with the box's
+own decoders. No codecs and no DRM are included: protected ATSC 3.0 services
+open in GTMedia Live TV when it is installed.
 
-Install: X1TV.apk
+Download: https://github.com/djrtechnologies/X1TV/releases/latest/download/X1TV.apk
 
 Build (Android SDK 34, NDK, JDK; no Gradle):
   ./build-app.sh
