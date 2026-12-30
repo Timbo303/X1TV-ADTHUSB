@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="net.djrtechnologies.x1tv.standard" android:versionCode="5" android:versionName="0.5">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="30"/>
+    <uses-feature android:name="android.hardware.usb.host"/>
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+    <uses-feature android:name="android.software.leanback" android:required="false"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Home network (DLNA, recordings network drive): a foreground service from boot, SSDP multicast. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
+    <queries>
+        <package android:name="com.zva3.mobile.litetvandroid"/>
+    </queries>
+    <application android:label="X1 TV" android:icon="@mipmap/icon" android:banner="@drawable/banner"
+        android:networkSecurityConfig="@xml/network"
+        android:allowBackup="false" android:extractNativeLibs="true"
+        android:allowAudioPlaybackCapture="false"
+        android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <activity android:name="net.djrtechnologies.x1tv.MainActivity" android:exported="true" android:launchMode="singleTask"
+            android:screenOrientation="landscape" android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+            android:windowSoftInputMode="stateAlwaysHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"/>
+            </intent-filter>
+            <meta-data android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" android:resource="@xml/tuner"/>
+        </activity>
+        <service android:name="net.djrtechnologies.x1tv.LanService" android:exported="false"/>
+        <receiver android:name="net.djrtechnologies.x1tv.LanService$Boot" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

@@ -1,0 +1,37 @@
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="dynamic">
+  <Period id="P0">
+    <BaseURL>https://wutv-sbgtv.atsc.stream/pickleball/</BaseURL>
+    <AdaptationSet contentType="video" id="0">
+      <Role />
+      <SegmentTemplate initialization="video-init.mp4" media="video-$RepresentationID$-$Time$.mp4v" timescale="240000">
+        <SegmentTimeline>
+          <S d="480480" r="29" t="431344878924960" />
+        </SegmentTimeline>
+      </SegmentTemplate>
+      <Representation bandwidth="1000000" codecs="hev1.2.4.L93.B0" id="Video1_3" />
+      <Representation bandwidth="4000000" codecs="hev1.2.4.L120.B0" id="Video1_2" />
+      <Representation bandwidth="8000000" codecs="hev1.2.4.L123.B0" id="Video1_1" />
+    </AdaptationSet>
+    <AdaptationSet contentType="audio" id="1">
+      <Role />
+      <SegmentTemplate initialization="a0-init.mp4" media="a0-$RepresentationID$-$Time$.mp4a" timescale="240000">
+        <SegmentTimeline>
+          <S d="480480" r="29" t="431344878924960" />
+        </SegmentTimeline>
+      </SegmentTemplate>
+      <AudioChannelConfiguration />
+      <Representation bandwidth="448000" codecs="ac-4.02.01.01" id="24" />
+    </AdaptationSet>
+    <AdaptationSet contentType="text" id="2">
+      <SupplementalProperty />
+      <Role />
+      <Accessibility />
+      <SegmentTemplate initialization="d0-init.mp4" media="d0-$RepresentationID$-$Time$.mp4s" timescale="240000">
+        <SegmentTimeline>
+          <S d="480480" r="29" t="431344878924960" />
+        </SegmentTimeline>
+      </SegmentTemplate>
+      <Representation bandwidth="50000" codecs="stpp.ttml.im1t" id="Data3_5" />
+    </AdaptationSet>
+  </Period>
+</MPD>

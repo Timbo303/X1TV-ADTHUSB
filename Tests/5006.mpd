@@ -1,0 +1,27 @@
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="dynamic">
+  <Period id="P0">
+    <AdaptationSet contentType="video" id="0">
+      <Role />
+      <SegmentTemplate initialization="video-init.mp4" media="video-$RepresentationID$-$Time$.mp4v" timescale="240000">
+        <SegmentTimeline>
+          <S d="480480" r="29" t="431344885171200" />
+        </SegmentTimeline>
+      </SegmentTemplate>
+      <Representation bandwidth="7000000" codecs="hev1.2.4.L123.B0" id="Video1_1">
+        <BaseURL>https://wutv-sbgtv.atsc.stream/t2/</BaseURL>
+      </Representation>
+    </AdaptationSet>
+    <AdaptationSet contentType="audio" id="1">
+      <Role />
+      <SegmentTemplate initialization="a0-$RepresentationID$-init.mp4" media="a0-$RepresentationID$-$Time$.mp4a" timescale="240000">
+        <SegmentTimeline>
+          <S d="480480" r="29" t="431344885171200" />
+        </SegmentTimeline>
+      </SegmentTemplate>
+      <AudioChannelConfiguration />
+      <Representation bandwidth="448000" codecs="ac-4.02.01.01" id="a022">
+        <BaseURL>https://wutv-sbgtv.atsc.stream/t2/</BaseURL>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>

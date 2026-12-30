@@ -1,0 +1,15 @@
+X1 TV
+
+Over-the-air TV for Android TV boxes with a GTMedia HDTV Converter X1 tuner
+(ATSC 1.0 and ATSC 3.0). It tunes the X1 over USB and plays the broadcast with
+the device's own decoders. No codecs and no DRM are included: protected ATSC 3.0
+services open in GTMedia Live TV when it is installed.
+
+Install: X1TV.apk
+
+Build (Android SDK 34, NDK, JDK; no Gradle):
+  ./build-app.sh
+  ./test-app.sh
+
+License: GPL-2.0-only. HDTVMate/ is a userspace port of the cxd28xx driver
+(github.com/koreapyj/cxd28xx, GPL-2.0-only) at the commit in HDTVMate/UPSTREAM_COMMIT.

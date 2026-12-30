@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false"/>
+    <!-- RF 16's ESG advertises HTTP JPEGs. This exception is limited to the artwork host. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">tmsimg.com</domain>
+    </domain-config>
+    <!-- Broadcaster apps (A/344) reach the receiver's API on a loopback WebSocket (ws://127.0.0.1)
+         behind a random token. WebView applies this policy, so loopback alone is allowed. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
+</network-security-config>

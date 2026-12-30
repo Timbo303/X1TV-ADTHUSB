@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- ITE IT930x bridge of the built-in Sony ATSC 1.0/3.0 tuner. -->
+    <usb-device vendor-id="1165" product-id="37638"/>
+</resources>
