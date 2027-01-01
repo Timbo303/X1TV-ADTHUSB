@@ -25,7 +25,7 @@ import java.util.function.IntSupplier;
  */
 final class TunerHub {
     private static final String TAG = "X1Hub";
-    static final int VENDOR = 0x048d, PRODUCT = 0x9306;
+    static final int VENDOR = 0x048d, PRODUCT = 0xa40a;
     private static final long IDLE_CLOSE_MS = 15000;
 
     private static Engine engine;
@@ -198,6 +198,7 @@ final class TunerHub {
         for (int attempt = 0; attempt < 3; attempt++) {
             UsbDeviceConnection c = usb.openDevice(device);
             if (c == null) return false;
+            com.adth.driver.endeavoursl3000.Endeavour.attachUsb(device, c);
             Engine e = Engine.open(c.getFileDescriptor(), error);
             if (e != null) {
                 engine = e;

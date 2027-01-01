@@ -51,7 +51,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final String ACTION_PERMISSION = "net.djrtechnologies.x1tv.USB_PERMISSION";
     private static final String STOCK_TV = "com.zva3.mobile.litetvandroid";
     private static final String WATCH = STOCK_TV + ".action.watch";
-    private static final int VENDOR = 0x048d, PRODUCT = 0x9306;
+    private static final int VENDOR = 0x048d, PRODUCT = 0xa40a;
     private static final long BANNER_MS = 4500, BAR_MS = 15000, ENTRY_MS = 1800;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -321,10 +321,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             for (int attempt = 0; attempt < 6 && e == null && started && pendingWatch == null; attempt++) {
                 if (attempt > 0) SystemClock.sleep(attempt == 1 ? 150 : 300);
                 if (!started || pendingWatch != null) break;
-                conn = usb.openDevice(device);
+               conn = usb.openDevice(device);
                 if (conn == null) { error[0] = "Android refused to open the tuner."; break; }
+                com.adth.driver.endeavoursl3000.Endeavour.attachUsb(device, conn);
                 error[0] = null;
                 e = Engine.open(conn.getFileDescriptor(), error);
+
                 if (e != null) break;
                 conn.close();
                 conn = null;
