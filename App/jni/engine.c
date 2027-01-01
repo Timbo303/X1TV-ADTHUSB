@@ -30,8 +30,8 @@
 #endif
 
 #define TS_ENDPOINT 0x84
-#define URB_BYTES   (188 * 87)    // ~7 ms at 19.4 Mb/s: low latency, cheap to drop.
-#define URB_COUNT   64            // ~430 ms of slack if the reader is late; no added latency.
+#define URB_BYTES   (188 * 87)   // ~64 KB per URB: matches ADTH bulk transfer size
+#define URB_COUNT   64            // ~4 MB ring buffer to absorb I2C status polls without drops
 #define MAX_PROGRAMS 32
 #define VIDEO_CACHE_LIMIT (10u << 20)
 #define AUDIO_CACHE_FRAMES 400      // AC-4 frames are 33 ms; 400 covers two 2 s GOPs.
@@ -201,8 +201,9 @@ struct X1Engine {
     // ADTH SL3000 188-byte 0x57 0x19 0x68 0x24 TLV unpacker state
     uint8_t adth_hdr[188];
     int adth_hdr_len;
-    int adth_rem;          // Remaining payload bytes in current block
-    int adth_is_alp;       // 1 if type == 212 (ALP data), 0 if type == 209 (diag)
+    int adth_rem;          // Remaining valid ALP payload bytes in current block
+    int adth_pad;          // Trailing padding bytes to discard after adth_rem
+    int adth_is_alp;       // 1 if type != 209
     int fd;
     BDCMate *mate;
     pthread_t reader, control;
@@ -790,9 +791,20 @@ static Program *a3_program(X1Engine *e, int service) {
 static void a3_sample(X1Engine *e, int service, int kind, int codec, int64_t pts_us, const uint8_t *data, int size, int key, int64_t es) {
     Program *p = a3_program(e, service);
     if (!p) return;
-    if (kind == X1_VIDEO) p->vcodec = codec; else p->acodec = codec;
+    if (kind == X1_VIDEO) {
+        p->vcodec = codec;
+        static int v_logged = 0;
+        if (v_logged < 8 && size >= 16) {
+            v_logged++;
+            LOG("A3 VIDEO svc=%d key=%d size=%d pts=%lld: %02x %02x %02x %02x %02x %02x %02x %02x | %02x %02x %02x %02x %02x %02x %02x %02x",
+                service, key, size, (long long)pts_us,
+                data[0],data[1],data[2],data[3],data[4],data[5],data[6],data[7],
+                data[8],data[9],data[10],data[11],data[12],data[13],data[14],data[15]);
+        }
+    } else p->acodec = codec;
     emit_es(e, p, kind, codec, pts_us, data, size, key, es);
 }
+
 
 // A caption document of the selected service's chosen route. Under e->m (the reader feeds ROUTE).
 static void a3_on_text(void *ctx, int service, int64_t pts_us, const uint8_t *data, int size) {
@@ -1647,21 +1659,29 @@ static void feed_alp_as_ts(X1Engine *e, const uint8_t *alp, int len, int pusi) {
     }
 }
 
+
 static void adth_a3_feed(X1Engine *e, const uint8_t *b, int n) {
-    static int blocks_logged = 0;
+    static uint32_t seen_types[16];
+    static int seen_type_count = 0;
     int i = 0;
     while (i < n) {
-        // 1. Drain payload bytes of the current SL3000 block
+        // 1. Drain valid payload bytes of the current SL3000 block
         if (e->adth_rem > 0) {
             int take = n - i < e->adth_rem ? n - i : e->adth_rem;
             if (e->adth_is_alp && take > 0) {
-                feed_alp_as_ts(e, b + i, take, 0); // continuation: pusi = 0
+                lls_alp_feed(&e->lls, b + i, take); // continuation: pusi = 0
             }
             e->adth_rem -= take;
             i += take;
             continue;
         }
-
+        // 1b. Discard trailing padding bytes
+        if (e->adth_pad > 0) {
+            int skip = n - i < e->adth_pad ? n - i : e->adth_pad;
+            e->adth_pad -= skip;
+            i += skip;
+            continue;
+        }
         // 2. Complete a partial 188-byte SL3000 header
         if (e->adth_hdr_len > 0) {
             int need = 188 - e->adth_hdr_len;
@@ -1680,19 +1700,26 @@ static void adth_a3_feed(X1Engine *e, const uint8_t *b, int n) {
 
             | ((uint32_t)e->adth_hdr[30] << 16) | ((uint32_t)e->adth_hdr[31] << 24);
             if (plen > (4u << 20)) continue;
-            // In BOTH Step 2 and Step 3 of adth_a3_feed():
-            e->adth_rem = (int)plen + pad;
-            e->adth_is_alp = (type == 2 || type == 212);
+
+            int known = 0;
+            for (int k = 0; k < seen_type_count; k++) if (seen_types[k] == type) known = 1;
+            if (!known && seen_type_count < 16) {
+                seen_types[seen_type_count++] = type;
+                LOG("ADTH A3 new block type=%u plen=%u pad=%d", type, plen, pad);
+            }
+
+            e->adth_rem = (int)plen; e->adth_pad = pad;
+            e->adth_is_alp = (type != 209);
             if (e->adth_is_alp && e->adth_rem > 0 && i < n) {
                 int take0 = n - i < e->adth_rem ? n - i : e->adth_rem;
-                feed_alp_as_ts(e, b + i, take0, 1); // start of block: pusi = 1
+                lls_alp_feed(&e->lls, b + i, take0); // start of block: pusi = 1
                 e->adth_rem -= take0;
                 i += take0;
             }
             continue;
         }
 
-        // 3. Scan for ADTH's 4-byte sync magic: 0x57 0x13 0x68 0x24 (87, 19, 104, 36)
+        // 3. Scan for ADTH's 4-byte sync magic: 0x57 0x13 0x68 0x24
         if (b[i] == 0x57 && i + 4 <= n && b[i + 1] == 0x13 && b[i + 2] == 0x68 && b[i + 3] == 0x24) {
             if (n - i < 188) {
                 memcpy(e->adth_hdr, b + i, (size_t)(n - i));
@@ -1706,18 +1733,21 @@ static void adth_a3_feed(X1Engine *e, const uint8_t *b, int n) {
             uint32_t type = (uint32_t)b[i + 28] | ((uint32_t)b[i + 29] << 8)
 
             | ((uint32_t)b[i + 30] << 16) | ((uint32_t)b[i + 31] << 24);
-            if (blocks_logged < 5) {
-                blocks_logged++;
-                LOG("ADTH A3 block: type=%u plen=%u pad=%d slt_found=%d", type, plen, pad, e->lls.slt_found);
-            }
             i += 188;
             if (plen > (4u << 20)) continue;
-            // In BOTH Step 2 and Step 3 of adth_a3_feed():
-            e->adth_rem = (int)plen + pad;
-            e->adth_is_alp = (type == 2 || type == 212);
+
+            int known = 0;
+            for (int k = 0; k < seen_type_count; k++) if (seen_types[k] == type) known = 1;
+            if (!known && seen_type_count < 16) {
+                seen_types[seen_type_count++] = type;
+                LOG("ADTH A3 new block type=%u plen=%u pad=%d", type, plen, pad);
+            }
+
+            e->adth_rem = (int)plen; e->adth_pad = pad;
+            e->adth_is_alp = (type != 209);
             if (e->adth_is_alp && e->adth_rem > 0 && i < n) {
                 int take0 = n - i < e->adth_rem ? n - i : e->adth_rem;
-                feed_alp_as_ts(e, b + i, take0, 1); // start of block: pusi = 1
+                lls_alp_feed(&e->lls, b + i, take0); // start of block: pusi = 1
                 e->adth_rem -= take0;
                 i += take0;
             }
@@ -1756,51 +1786,50 @@ static void *reader_main(void *arg) {
         if (ioctl(e->fd, USBDEVFS_REAPURBNDELAY, &done) < 0) continue;
         int i = (int)(long)done->usercontext;
         live[i] = 0;
+        int len = done->actual_length;
         int64_t t = now_ns();
         if (t - last_reap > worst_gap) worst_gap = t - last_reap;
         last_reap = t;
         if (t - last_report > 10000000000LL) {
             if (worst_gap > 80000000LL) LOG("reader: longest gap %lld ms in 10 s", (long long)(worst_gap / 1000000));
-            Demux *d = &e->dmx;   // Racy reads of counters: only for the log.
+            Demux *d = &e->dmx;
             uint64_t v = d->damaged_video, k = d->damaged_audio_kept, x = d->damaged_audio_dropped;
-            if (v < seen_video || k < seen_kept || x < seen_dropped) seen_video = seen_kept = seen_dropped = 0;   // Retuned.
+            if (v < seen_video || k < seen_kept || x < seen_dropped) seen_video = seen_kept = seen_dropped = 0;
             if (v != seen_video || k != seen_kept || x != seen_dropped)
                 LOG("damaged in 10 s: %llu pictures played, audio frames %llu kept, %llu dropped",
                     (unsigned long long)(v - seen_video), (unsigned long long)(k - seen_kept), (unsigned long long)(x - seen_dropped));
-            seen_video = v; seen_kept = k; seen_dropped = x;
+                seen_video = v; seen_kept = k; seen_dropped = x;
             worst_gap = 0;
             last_report = t;
         }
-        pthread_mutex_lock(&e->m);
-        if (e->dropping) {
-            e->br.open = 0;       // bytes thrown away: no window spans them
-        } else if (e->drop_urbs > 0) {
-            e->drop_urbs--;
-            e->br.open = 0;
-        } else if (done->actual_length > 0) {
-            e->bytes += (uint64_t)done->actual_length;
-            if (e->cur_standard == X1_STD_ATSC1) ts_feed(e, buffer[i], done->actual_length);
-            else if (e->cur_standard == X1_STD_ATSC3) {
-                static uint64_t a3_logged_serial = 0;
-                if (a3_logged_serial != e->serial && done->actual_length >= 32) {
-                    a3_logged_serial = e->serial;
-                    const uint8_t *p = buffer[i];
-                    LOG("A3 URB len=%d: %02x %02x %02x %02x %02x %02x %02x %02x | %02x %02x %02x %02x %02x %02x %02x %02x | %02x %02x %02x %02x %02x %02x %02x %02x | %02x %02x %02x %02x %02x %02x %02x %02x",
-                        done->actual_length,
-                        p[0],p[1],p[2],p[3],p[4],p[5],p[6],p[7],
-                        p[8],p[9],p[10],p[11],p[12],p[13],p[14],p[15],
-                        p[16],p[17],p[18],p[19],p[20],p[21],p[22],p[23],
-                        p[24],p[25],p[26],p[27],p[28],p[29],p[30],p[31]);
+        if (len > 0) {
+            uint8_t *copy = malloc((size_t)len);
+            if (copy) memcpy(copy, buffer[i], (size_t)len);
+            if (!e->stop) live[i] = ioctl(e->fd, USBDEVFS_SUBMITURB, &urb[i]) == 0;
+            if (copy) {
+                pthread_mutex_lock(&e->m);
+                if (e->dropping) {
+                    e->br.open = 0;
+                } else if (e->drop_urbs > 0) {
+                    e->drop_urbs--;
+                    e->br.open = 0;
+                } else {
+                    e->bytes += (uint64_t)len;
+                    if (e->cur_standard == X1_STD_ATSC1) ts_feed(e, copy, len);
+                    else if (e->cur_standard == X1_STD_ATSC3) {
+                        adth_a3_feed(e, copy, len);
+                        br_check(e);
+                        int64_t before = e->br.closed_ns;
+                        x1_br_transfer(&e->br, t);
+                        if (e->br.closed_ns != before) br_flows(e);
+                    }
                 }
-                adth_a3_feed(e, buffer[i], done->actual_length);
-                lls_feed(&e->lls, buffer[i], done->actual_length);
-                br_check(e);
-                int64_t before = e->br.closed_ns;
-                x1_br_transfer(&e->br, t);
-                if (e->br.closed_ns != before) br_flows(e);   // the service's flows, as signaling learns them
+                pthread_mutex_unlock(&e->m);
+                free(copy);
             }
+        } else if (!e->stop) {
+            live[i] = ioctl(e->fd, USBDEVFS_SUBMITURB, &urb[i]) == 0;
         }
-        pthread_mutex_unlock(&e->m);
         if (!e->stop) live[i] = ioctl(e->fd, USBDEVFS_SUBMITURB, &urb[i]) == 0;
     }
     for (int i = 0; i < URB_COUNT; i++) if (live[i]) ioctl(e->fd, USBDEVFS_DISCARDURB, &urb[i]);
@@ -1833,6 +1862,7 @@ static int retune(X1Engine *e, const X1Tune *t) {
     for (int i = 1; i <= X1_MAX_VIEWS; i++) view_clear(e, i);
     lls_reset(&e->lls);
     a3_reset(e->a3, t->standard == X1_STD_ATSC3 ? t->hz : 0);
+    a3_focus(e->a3, e->sel_number > 0 ? e->sel_number : 0);
     a3_hook(e);
     pthread_mutex_unlock(&e->m);
 
@@ -1843,7 +1873,7 @@ static int retune(X1Engine *e, const X1Tune *t) {
 
     pthread_mutex_lock(&e->m);
     e->dropping = 0;
-    e->drop_urbs = 1;     // The URB in flight may begin with old-multiplex residue.
+    e->drop_urbs = 1;
     if (!r) {
         e->cur_hz = t->hz;
         e->cur_standard = t->standard;
@@ -1868,7 +1898,7 @@ static int retune(X1Engine *e, const X1Tune *t) {
 // after a long or deep fade it may not. With no audio or video for a while, tune the same
 // channel again, and keep trying for as long as it takes. Output state (serial, started
 // flags) is kept, so the player resumes on the next keyframe without a channel change.
-#define WATCHDOG_QUIET_NS 4000000000LL
+#define WATCHDOG_QUIET_NS 12000000000LL
 
 static void watchdog(X1Engine *e) {
     // Not e->tuned: a retune that failed (no signal at all) leaves it 0, and must be retried.
@@ -1904,23 +1934,22 @@ static void *control_main(void *arg) {
         e->request_pending = 0;
         int same = e->tuned && t.hz == e->cur_hz && t.standard == e->cur_standard;
         if (same) {
-            // Same multiplex: switch program and replay its keyframe cache.
             clear_output(e);
             e->sel_number = t.program.number;
+            if (e->a3) a3_focus(e->a3, e->sel_number > 0 ? e->sel_number : 0);
             e->hint = t;
             e->same_multiplex = 1;
             e->ms_tuned = (int)((now_ns() - started) / 1000000);
-            // Internet media stops arriving as soon as we leave the service.
-            // Replaying its cache here would splice an old GOP into live DASH.
             if (t.standard == X1_STD_ATSC3 && (a3_service(e->a3, e->sel_number, NULL)
-                    & (A3_BROADCAST_MEDIA | A3_INTERNET_MEDIA)) == A3_INTERNET_MEDIA) {
+                & (A3_BROADCAST_MEDIA | A3_INTERNET_MEDIA)) == A3_INTERNET_MEDIA) {
                 Program *p = selected(e);
-                if (p) { list_clear(&p->vcache); list_clear(&p->acache); p->last_audio_us = 0; }
-            } else if (!t.program.access_controlled) start_selection(e);
-            continue;
+            if (p) { list_clear(&p->vcache); list_clear(&p->acache); p->last_audio_us = 0; }
+                } else if (!t.program.access_controlled) start_selection(e);
+                continue;
         }
         clear_output(e);
         e->sel_number = t.program.number;
+        if (e->a3) a3_focus(e->a3, e->sel_number > 0 ? e->sel_number : 0);
         e->same_multiplex = 0;
         pthread_mutex_unlock(&e->m);
         int r = retune(e, &t);

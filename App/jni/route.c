@@ -9,6 +9,7 @@
 #include <strings.h>
 #include <time.h>
 #include <zlib.h>
+#include <android/log.h>
 
 #define HEADERS_CODEC(t) ((t).codec)
 
@@ -666,26 +667,37 @@ static void media_packet(A3 *a, Service *s, Media *m, int kind, uint32_t toi, ui
         Mp4Track t;
         if (gather_init(m, offset, body, n, &t)) {
             int changed = !m->have_init || t.codec != m->track.codec || t.params_len != m->track.params_len
-                          || memcmp(t.params, m->track.params, (size_t)t.params_len);
+            || memcmp(t.params, m->track.params, (size_t)t.params_len);
             m->track = t;
             m->have_init = 1;
-            // Caption tracks (kind 2) are not media tracks to the callback's users.
             if (changed && !t.scrambled && a->cb.track && kind != 2) a->cb.track(a->cb.ctx, s->id, kind, t.codec, t.width, t.height);
         }
         return;
     }
-    if (m->have_init && m->track.scrambled) return;   // encrypted tracks, however the service is flagged
+    if (m->have_init && m->track.scrambled) return;
     if (toi != m->toi || !m->active) {
-        if (offset != 0) { if (toi != m->toi) m->active = 0; m->toi = toi; return; }
+        if (offset != 0) {
+            static int mid_logs = 0;
+            if (mid_logs++ < 15) {
+                __android_log_print(ANDROID_LOG_INFO, "X1Route", "ROUTE mid-segment drop kind=%d tsi=%d toi=%u offset=%u",
+                                    kind, m->tsi, toi, offset);
+            }
+            if (toi != m->toi) m->active = 0;
+            m->toi = toi;
+            return;
+        }
         m->toi = toi;
         m->active = 1;
         m->expect = 0;
         mp4_frag_reset(&m->frag);
     }
-    if (offset + (uint32_t)n <= m->expect) return;                // Repeat.
+    if (offset + (uint32_t)n <= m->expect) return;
     if (offset > m->expect) {
-        // Lost packets inside the segment: like a TV, play what is left of it. Only when the
-        // gap cuts into what the parser still needs (moof) does the rest wait for the next segment.
+        static int gap_logs = 0;
+        if (gap_logs++ < 15) {
+            __android_log_print(ANDROID_LOG_INFO, "X1Route", "ROUTE gap kind=%d tsi=%d toi=%u expected=%u got=%u (lost %u bytes)",
+                                kind, m->tsi, toi, m->expect, offset, offset - m->expect);
+        }
         if (!m->have_init || !mp4_frag_gap(&m->frag, (int)(offset - m->expect))) { m->active = 0; return; }
         m->expect = offset;
     }
@@ -695,6 +707,7 @@ static void media_packet(A3 *a, Service *s, Media *m, int kind, uint32_t toi, ui
     SampleCtx c = {a, s, kind, m->track.codec, &m->frag};
     mp4_frag_feed(&m->frag, &m->track, body + skip, n - skip, on_sample, &c);
 }
+
 
 // --------------------------------------------------------------- LCT ----
 

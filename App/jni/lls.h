@@ -22,6 +22,7 @@ typedef struct {
 
 void lls_reset(LlsScan *);
 void lls_feed(LlsScan *, const uint8_t *data, int size);
+void lls_alp_feed(LlsScan *s, const uint8_t *d, int n);
 // Services from the latest SLT. *bsid receives the broadcast stream id or -1.
 int lls_programs(LlsScan *, X1Program *out, int max, int *bsid);
 #endif

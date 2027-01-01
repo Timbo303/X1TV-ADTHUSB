@@ -148,6 +148,19 @@ void lls_feed(LlsScan *s, const uint8_t *d, int n) {
     }
 }
 
+void lls_alp_feed(LlsScan *s, const uint8_t *d, int n) {
+    s->active = 1;
+    while (n > 0) {
+        int space = (int)sizeof s->alp - 128 - s->alp_len;
+        if (space <= 0) { s->alp_len = 0; space = (int)sizeof s->alp - 128; }
+        int take = n < space ? n : space;
+        append(s, d, take);
+        d += take;
+        n -= take;
+    }
+}
+
+
 static const char *attr(const char *tag, const char *end, const char *name, char *out, int cap) {
     size_t len = strlen(name);
     for (const char *p = tag; p && p < end; p++) {
