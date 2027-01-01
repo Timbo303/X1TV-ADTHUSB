@@ -9,7 +9,9 @@ Fork of Original Source Code made possible by djrtechnologies (better known as W
 For more information about the original project, visit https://djrtechnologies.net/app/x1tv
 
 Build (Android SDK 34, NDK, JDK; no Gradle):
+
   ./build-app.sh (This works)
+  
   ./test-app.sh (Borked currently)
 
 License: GPL-2.0-only. HDTVMate/ is a userspace port of the cxd28xx driver
@@ -18,3 +20,5 @@ License: GPL-2.0-only. HDTVMate/ is a userspace port of the cxd28xx driver
 ## AI Assistance Disclosure
 
 Portions of this fork—including the ADTH SL3000 JNI integration, USB bridge handling, ATSC 3.0 ALP-to-TS stream parsing, and build script updates—were developed with assistance from AI tools (Google AI). All AI-assisted code was tested and verified on actual ADTH USB tuner hardware.
+
+![AI Assisted](https://shields.io)
