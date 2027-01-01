@@ -38,6 +38,7 @@ public class Endeavour {
 
        private static int loadMode = 0;
 
+
     private static long initWithRetry(int tvStd) {
         if (instance == null) return -1L;
         long res = instance.init(tvStd, loadMode);
@@ -50,6 +51,10 @@ public class Endeavour {
         }
         if (res == 0L) {
             instance.IT9300_simplePidFilter_ResetPidTable(0, 0);
+            int words = (188 * 32) / 4;
+            int[] sz = new int[]{ words & 0xff, (words >> 8) & 0xff };
+            instance.IT9300_writeRegisters(0, 0xdd88, 2, sz);
+            instance.IT9300_writeRegisters(0, 0xdd8a, 2, sz);
             activeStd = tvStd;
         }
         return res;
@@ -77,19 +82,17 @@ public class Endeavour {
         if (instance == null) return -1;
         int freqKHz = hz / 1000;
         long res = -1;
-        if (standard == 3) { // X1_STD_ATSC3 -> tvStd = 0
+                if (standard == 3) { // X1_STD_ATSC3 -> tvStd = 0
             if (activeStd != 0) {
                 if (activeStd >= 0) instance.deinit(activeStd);
                 initWithRetry(0);
             }
             int[] out = new int[]{-100};
+            int[] targetPlps = new int[]{0, 1, 2, 3};
             if (plpCount > 0 && plps != null) {
-                int[] padded = new int[]{0, 1, 2, 3};
-                for (int i = 0; i < Math.min(4, plpCount); i++) padded[i] = plps[i];
-                res = instance.TunerDemod_Atsc3TuneMultiPlp(0, freqKHz, 6000, padded, plpCount, out);
-            } else {
-                res = instance.TunerDemod_Atsc3TuneMultiPlp(0, freqKHz, 6000, new int[]{0, 1, 2, 3}, 4, out);
+                for (int i = 0; i < Math.min(4, plpCount); i++) targetPlps[i] = plps[i];
             }
+            res = instance.TunerDemod_Atsc3TuneMultiPlp(0, freqKHz, 6000, targetPlps, 4, out);
         } else if (standard == 1) { // X1_STD_ATSC1 -> tvStd = 1
             if (activeStd != 1) {
                 if (activeStd >= 0) instance.deinit(activeStd);
@@ -110,17 +113,24 @@ public class Endeavour {
         return (int) instance.TunerDemod_Atsc3SetPLP(0, plps, plpCount);
     }
 
+        private static long lastStatusMs = 0;
+    private static int lastStatusStd = -1;
+    private static final double[] cachedStatus = new double[7];
+
     /**
-     * Fills out[0]=locked (0/1), out[1]=snrValid, out[2]=snrDb, out[3]=rssiValid, out[4]=rssiDbm, out[5]=perValid, out[6]=per
-     */
-            /**
      * Fills out[0]=locked (0/1), out[1]=snrValid, out[2]=snrDb, out[3]=rssiValid, out[4]=rssiDbm, out[5]=perValid, out[6]=per
      */
     public static synchronized int bridgeStatus(int standard, double[] out) {
         if (instance == null || out == null || out.length < 7) return -1;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (standard == lastStatusStd && cachedStatus[0] > 0 && (now - lastStatusMs) < 3000L) {
+            System.arraycopy(cachedStatus, 0, out, 0, 7);
+            return 0;
+        }
+        lastStatusMs = now;
+        lastStatusStd = standard;
+
         if (standard == 3) {
-            // Exact array sizes & order from EndeavourSL3000TunerUtility:
-            // rssi[1], lockFlags[8], plpValid[1], snr[1], agcGain[4], bbRms[1], ber[1], per[1], resync[1]
             double[] rssi = new double[1];
             boolean[] lockFlags = new boolean[8];
             boolean[] plpValid = new boolean[1];
@@ -131,13 +141,12 @@ public class Endeavour {
             double[] per = new double[1];
             int[] resync = new int[1];
 
-                        long r = instance.TunerDemod_Atsc3GetStatus(
+            long r = instance.TunerDemod_Atsc3GetStatus(
                     0, rssi, lockFlags, plpValid, snr, agcGain, bbRms, ber, per, resync);
 
             boolean locked = lockFlags[0] || lockFlags[1] || lockFlags[2]
                     || lockFlags[3] || lockFlags[4] || lockFlags[5] || lockFlags[6];
 
-            // In libendeavour-sl3000-jni.so, the 9th arg (per[0]) holds SNR (or SNR*10), and 5th arg (snr[0]) holds RSSI
             double realSnr = (per[0] > 50.0) ? (per[0] / 10.0) : per[0];
             double realRssi = (snr[0] != 0.0) ? snr[0] : rssi[0];
 
@@ -153,6 +162,7 @@ public class Endeavour {
             out[4] = realRssi;
             out[5] = locked ? 1.0 : 0.0;
             out[6] = 0.0;
+            System.arraycopy(out, 0, cachedStatus, 0, 7);
             return 0;
         } else if (standard == 1) {
             double[] rssi = new double[1], snr = new double[1], ber = new double[1], per = new double[1];
@@ -174,10 +184,12 @@ public class Endeavour {
             out[4] = rssi[0];
             out[5] = 0.0;
             out[6] = 0.0;
+            System.arraycopy(out, 0, cachedStatus, 0, 7);
             return 0;
         }
         return -1;
     }
+
 
 
 
