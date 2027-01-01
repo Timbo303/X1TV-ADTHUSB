@@ -198,6 +198,11 @@ typedef struct {
 } Rec;
 
 struct X1Engine {
+    // ADTH SL3000 188-byte 0x57 0x19 0x68 0x24 TLV unpacker state
+    uint8_t adth_hdr[188];
+    int adth_hdr_len;
+    int adth_rem;          // Remaining payload bytes in current block
+    int adth_is_alp;       // 1 if type == 212 (ALP data), 0 if type == 209 (diag)
     int fd;
     BDCMate *mate;
     pthread_t reader, control;
@@ -1606,6 +1611,124 @@ static void ts_feed(X1Engine *e, const uint8_t *b, int n) {
 
 // --------------------------------------------------------- USB reader ----
 
+static uint32_t read_u32_auto(const uint8_t *p, int *big_endian) {
+    uint32_t le = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    uint32_t be = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+    if (le == 209 || le == 212) { *big_endian = 0; return le; }
+    if (be == 209 || be == 212) { *big_endian = 1; return be; }
+    return *big_endian ? be : le;
+}
+
+// Wraps raw ALP bytes into 188-byte Sony "ALP-div-TS" packets (0x47 sync) for lls_feed().
+// pusi=1 ONLY at the very first byte of a new type-212 ALP block; 0 for continuation chunks.
+static void feed_alp_as_ts(X1Engine *e, const uint8_t *alp, int len, int pusi) {
+    uint8_t ts[188];
+    int first = pusi;
+    while (len > 0) {
+        ts[0] = 0x47;
+        ts[1] = first ? 0x40 : 0x00;
+        ts[2] = 0x00;
+        if (first) {
+            ts[3] = 0x00; // pointer_field = 0
+            int take = len < 184 ? len : 184;
+            memcpy(ts + 4, alp, (size_t)take);
+            if (take < 184) memset(ts + 4 + take, 0xff, (size_t)(184 - take));
+            alp += take;
+            len -= take;
+            first = 0;
+        } else {
+            int take = len < 185 ? len : 185;
+            memcpy(ts + 3, alp, (size_t)take);
+            if (take < 185) memset(ts + 3 + take, 0xff, (size_t)(185 - take));
+            alp += take;
+            len -= take;
+        }
+        lls_feed(&e->lls, ts, 188);
+    }
+}
+
+static void adth_a3_feed(X1Engine *e, const uint8_t *b, int n) {
+    static int blocks_logged = 0;
+    int i = 0;
+    while (i < n) {
+        // 1. Drain payload bytes of the current SL3000 block
+        if (e->adth_rem > 0) {
+            int take = n - i < e->adth_rem ? n - i : e->adth_rem;
+            if (e->adth_is_alp && take > 0) {
+                feed_alp_as_ts(e, b + i, take, 0); // continuation: pusi = 0
+            }
+            e->adth_rem -= take;
+            i += take;
+            continue;
+        }
+
+        // 2. Complete a partial 188-byte SL3000 header
+        if (e->adth_hdr_len > 0) {
+            int need = 188 - e->adth_hdr_len;
+            int take = n - i < need ? n - i : need;
+            memcpy(e->adth_hdr + e->adth_hdr_len, b + i, (size_t)take);
+            e->adth_hdr_len += take;
+            i += take;
+            if (e->adth_hdr_len < 188) break;
+            e->adth_hdr_len = 0;
+
+            uint32_t plen = (uint32_t)e->adth_hdr[4] | ((uint32_t)e->adth_hdr[5] << 8)
+
+            | ((uint32_t)e->adth_hdr[6] << 16) | ((uint32_t)e->adth_hdr[7] << 24);
+            int pad = e->adth_hdr[11] & 0xff;
+            uint32_t type = (uint32_t)e->adth_hdr[28] | ((uint32_t)e->adth_hdr[29] << 8)
+
+            | ((uint32_t)e->adth_hdr[30] << 16) | ((uint32_t)e->adth_hdr[31] << 24);
+            if (plen > (4u << 20)) continue;
+            // In BOTH Step 2 and Step 3 of adth_a3_feed():
+            e->adth_rem = (int)plen + pad;
+            e->adth_is_alp = (type == 2 || type == 212);
+            if (e->adth_is_alp && e->adth_rem > 0 && i < n) {
+                int take0 = n - i < e->adth_rem ? n - i : e->adth_rem;
+                feed_alp_as_ts(e, b + i, take0, 1); // start of block: pusi = 1
+                e->adth_rem -= take0;
+                i += take0;
+            }
+            continue;
+        }
+
+        // 3. Scan for ADTH's 4-byte sync magic: 0x57 0x13 0x68 0x24 (87, 19, 104, 36)
+        if (b[i] == 0x57 && i + 4 <= n && b[i + 1] == 0x13 && b[i + 2] == 0x68 && b[i + 3] == 0x24) {
+            if (n - i < 188) {
+                memcpy(e->adth_hdr, b + i, (size_t)(n - i));
+                e->adth_hdr_len = n - i;
+                break;
+            }
+            uint32_t plen = (uint32_t)b[i + 4] | ((uint32_t)b[i + 5] << 8)
+
+            | ((uint32_t)b[i + 6] << 16) | ((uint32_t)b[i + 7] << 24);
+            int pad = b[i + 11] & 0xff;
+            uint32_t type = (uint32_t)b[i + 28] | ((uint32_t)b[i + 29] << 8)
+
+            | ((uint32_t)b[i + 30] << 16) | ((uint32_t)b[i + 31] << 24);
+            if (blocks_logged < 5) {
+                blocks_logged++;
+                LOG("ADTH A3 block: type=%u plen=%u pad=%d slt_found=%d", type, plen, pad, e->lls.slt_found);
+            }
+            i += 188;
+            if (plen > (4u << 20)) continue;
+            // In BOTH Step 2 and Step 3 of adth_a3_feed():
+            e->adth_rem = (int)plen + pad;
+            e->adth_is_alp = (type == 2 || type == 212);
+            if (e->adth_is_alp && e->adth_rem > 0 && i < n) {
+                int take0 = n - i < e->adth_rem ? n - i : e->adth_rem;
+                feed_alp_as_ts(e, b + i, take0, 1); // start of block: pusi = 1
+                e->adth_rem -= take0;
+                i += take0;
+            }
+        } else {
+            i++;
+        }
+    }
+}
+
+
+
 static void *reader_main(void *arg) {
     X1Engine *e = arg;
     // Multiview runs up to 18 decoder threads; the tuner's FIFO overflows if this one waits.
@@ -1658,6 +1781,18 @@ static void *reader_main(void *arg) {
             e->bytes += (uint64_t)done->actual_length;
             if (e->cur_standard == X1_STD_ATSC1) ts_feed(e, buffer[i], done->actual_length);
             else if (e->cur_standard == X1_STD_ATSC3) {
+                static uint64_t a3_logged_serial = 0;
+                if (a3_logged_serial != e->serial && done->actual_length >= 32) {
+                    a3_logged_serial = e->serial;
+                    const uint8_t *p = buffer[i];
+                    LOG("A3 URB len=%d: %02x %02x %02x %02x %02x %02x %02x %02x | %02x %02x %02x %02x %02x %02x %02x %02x | %02x %02x %02x %02x %02x %02x %02x %02x | %02x %02x %02x %02x %02x %02x %02x %02x",
+                        done->actual_length,
+                        p[0],p[1],p[2],p[3],p[4],p[5],p[6],p[7],
+                        p[8],p[9],p[10],p[11],p[12],p[13],p[14],p[15],
+                        p[16],p[17],p[18],p[19],p[20],p[21],p[22],p[23],
+                        p[24],p[25],p[26],p[27],p[28],p[29],p[30],p[31]);
+                }
+                adth_a3_feed(e, buffer[i], done->actual_length);
                 lls_feed(&e->lls, buffer[i], done->actual_length);
                 br_check(e);
                 int64_t before = e->br.closed_ns;
