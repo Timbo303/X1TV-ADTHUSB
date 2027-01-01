@@ -14,5 +14,3 @@ Build (Android SDK 34, NDK, JDK; no Gradle):
 
 License: GPL-2.0-only. HDTVMate/ is a userspace port of the cxd28xx driver
 (github.com/koreapyj/cxd28xx, GPL-2.0-only) at the commit in HDTVMate/UPSTREAM_COMMIT.
-
-<meta name="ai-disclosure" content="ai-assisted">
