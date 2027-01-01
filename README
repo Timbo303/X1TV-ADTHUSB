@@ -18,3 +18,6 @@ License: GPL-2.0-only. HDTVMate/ is a userspace port of the cxd28xx driver
 ## AI Assistance Disclosure
 
 Portions of this fork—including the ADTH SL3000 JNI integration, USB bridge handling, ATSC 3.0 ALP-to-TS stream parsing, and build script updates—were developed with assistance from AI tools (Google AI). All AI-assisted code was tested and verified on actual ADTH USB tuner hardware.
+
+![AI-Assisted](https://shields.io)
+
