@@ -293,6 +293,30 @@ final class Player {
     private volatile long audioWrittenNanos;   // Last audio handed to the output (0: none)
 
     // ---------------------------------------------------------------- video
+ private static ByteBuffer extractVideoCsd(int codec, ByteBuffer b, int n) {
+        if (codec != Engine.CODEC_HEVC && codec != Engine.CODEC_AVC) return null;
+        int end = -1;
+        for (int i = 0; i + 4 < n; i++) {
+            if (b.get(i) != 0 || b.get(i + 1) != 0 || b.get(i + 2) != 1) continue;
+            int h = b.get(i + 3) & 0xff;
+            int type = codec == Engine.CODEC_HEVC ? ((h >> 1) & 0x3f) : (h & 0x1f);
+            boolean isParam = codec == Engine.CODEC_HEVC ? (type >= 32 && type <= 34) : (type == 7 || type == 8);
+            if (!isParam && end >= 0) break;
+            if (isParam) end = i;
+        }
+        if (end < 0) return null;
+        int limit = n;
+        for (int i = end + 4; i + 3 < n; i++) {
+            if (b.get(i) == 0 && b.get(i + 1) == 0 && (b.get(i + 2) == 1 || (b.get(i + 2) == 0 && b.get(i + 3) == 1))) {
+                limit = i;
+                break;
+            }
+        }
+        byte[] out = new byte[limit];
+        for (int i = 0; i < limit; i++) out[i] = b.get(i);
+        return ByteBuffer.wrap(out);
+    }
+
 
     private static String videoMime(int codec) {
         switch (codec) {
@@ -493,6 +517,7 @@ final class Player {
                                 maxW = dims != null ? dims[0] : w;
                                 maxH = dims != null ? dims[1] : h;
                                 f.setInteger(MediaFormat.KEY_PRIORITY, 0);
+                                ByteBuffer csd = extractVideoCsd((int) meta[1], in, size);
                                 // The GPU deinterlacer takes the screen before the decoder starts, and
                                 // the decoder draws into it from its first picture.
                                 Surface target = surface;
@@ -619,7 +644,7 @@ final class Player {
                 // The decoder took pictures and gave none back: restart it at the next keyframe
                 // instead of showing a frozen picture until the viewer leaves (2026-12-29).
                 if (serial != -1 && inSinceOut >= 6 && pending.size() <= 4
-                        && System.nanoTime() - lastOutNanos > (damaged(System.nanoTime()) ? 8_000_000_000L : 2_500_000_000L)) {
+                        && System.nanoTime() - lastOutNanos > 8_000_000_000L) {
                     if (stallSerial != serial) { stallSerial = serial; stalls = 0; }
                     if (stalls < 3) {
                         stalls++;
@@ -684,18 +709,16 @@ final class Player {
                         nextDue = Long.MIN_VALUE;
                         progress = true;
                         continue;
-                    } else if (tolerantSerial == serial && when < now - 25_000_000L && when > now - 120_000_000L) {
-                        // Late by a little, after moving the clock didn't help: a picture shown a
-                        // frame or two late is smoother than one dropped (lip sync stays within ~0.1 s).
-                        codec.releaseOutputBuffer((int) p[0], now);
-                        pending.poll();
-                        if (view == 0) captionQueue.release(serial, retimer.map(p[1]), listener);
-                        statShown++;
-                        statBehind++;
-                        if (view == 0) shownCount++;
-                        progress = true;
-                        continue;
-                    } else if (when < now - (audioWanted ? 25_000_000L : 150_000_000L)) {   // Silent screens: lip sync can't suffer.
+                    } else if (when < now - 25_000_000L && when >= now - 250_000_000L) {
+                    codec.releaseOutputBuffer((int) p[0], now);
+                    pending.poll();
+                    if (view == 0) captionQueue.release(serial, retimer.map(p[1]), listener);
+                    statShown++;
+                    statBehind++;
+                    if (view == 0) shownCount++;
+                    progress = true;
+                    continue;
+                    } else if (when < now - (audioWanted ? 250_000_000L : 150_000_000L)) {   // Silent screens: lip sync can't suffer.
                         codec.releaseOutputBuffer((int) p[0], false);
                         pending.poll();
                         if (view == 0) captionQueue.release(serial, retimer.map(p[1]), listener);
