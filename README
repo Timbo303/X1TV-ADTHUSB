@@ -1,17 +1,16 @@
-X1 TV
+X1 TV - ADTH USB FORK (With The Help of Google Search AI)
 
-Over-the-air TV app for the GTMedia HDTV Converter X1 (ATSC 1.0 and ATSC 3.0).
-It uses the X1's built-in tuner and plays the broadcast with the box's
-own decoders. No codecs and no DRM are included: protected ATSC 3.0 services
-open in GTMedia Live TV when it is installed.
+Prototype Over-the-air TV app for the Adth Usb Tuner (ATSC 1.0 and Unencrypted ATSC 3.0).
+It uses the Adth USB built-in tuner and plays the broadcast with the box's
+own decoders. No codecs and no DRM are included: protected ATSC 3.0 services will probably never work on the USB but can work on the adth box (source code needs to be modified).
 
-Download: https://github.com/djrtechnologies/X1TV/releases/latest/download/X1TV.apk
+Fork of Original Source Code made possible by djrtechnologies (better known as WNY Over The Air Youtube Channel).
 
-For more information about this project, visit https://djrtechnologies.net/app/x1tv
+For more information about the original project, visit https://djrtechnologies.net/app/x1tv
 
 Build (Android SDK 34, NDK, JDK; no Gradle):
-  ./build-app.sh
-  ./test-app.sh
+  ./build-app.sh (This works)
+  ./test-app.sh (Borked currently)
 
 License: GPL-2.0-only. HDTVMate/ is a userspace port of the cxd28xx driver
 (github.com/koreapyj/cxd28xx, GPL-2.0-only) at the commit in HDTVMate/UPSTREAM_COMMIT.
